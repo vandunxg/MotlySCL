@@ -1311,6 +1311,16 @@ impl AudioEngine {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a working Linux audio output device"]
+    fn linux_default_audio_output_opens() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let failed = Arc::new(AtomicBool::new(false));
+        let sink = open_device_sink_resilient(None, &tx, &failed);
+        assert!(sink.is_ok(), "default audio output could not be opened");
+    }
+
     #[test]
     fn speed_and_offset_position_math_stays_exact() {
         let pos = advance_song_position(120.0, 0.0, 4.0, 1.5);

@@ -22,7 +22,7 @@ use crate::ui::login_view::{render_account_login_card, LoginViewProps};
 use crate::ui::theme::{
     bold, glass, regular, semibold, with_alpha, ACCENT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
-use crate::ui::widgets::{chip_toggle, paint_liquid_glass_card, pill_button, toggle_switch};
+use crate::ui::widgets::{chip_toggle, pill_button, toggle_switch};
 
 pub struct SettingsViewProps<'a> {
     pub active_tab: &'a mut SettingsTab,
@@ -184,11 +184,11 @@ pub fn render_settings_view(ui: &mut Ui, props: SettingsViewProps<'_>) -> Settin
 
 fn section_card(ui: &mut Ui, title: &str, subtitle: &str, add_contents: impl FnOnce(&mut Ui)) {
     let resp = egui::Frame::NONE
-        .fill(Color32::TRANSPARENT)
+        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 14))
+        .stroke(Stroke::new(1.0_f32, glass(0.126)))
+        .corner_radius(16)
         .inner_margin(egui::Margin::same(18))
         .show(ui, |ui| {
-            let panel_rect = ui.max_rect().expand(18.0);
-            paint_liquid_glass_card(ui.painter(), panel_rect, 16, 0.20, None);
             ui.set_width(ui.available_width());
             if !title.is_empty() {
                 ui.label(
@@ -208,8 +208,43 @@ fn section_card(ui: &mut Ui, title: &str, subtitle: &str, add_contents: impl FnO
             }
             add_contents(ui);
         });
-    let _ = resp;
+    let rect = resp.response.rect;
+    if rect.width() > 35.2 {
+        ui.painter().line_segment(
+            [pos2(rect.left() + 16.0, rect.top() + 1.0), pos2(rect.right() - 16.0, rect.top() + 1.0)],
+            Stroke::new(1.0_f32, glass(0.196)),
+        );
+    }
     ui.add_space(14.0);
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn settings_cards_do_not_paint_over_each_other() {
+        let ctx = egui::Context::default();
+        crate::ui::theme::apply_theme(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 600.0))),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    section_card(ui, "Accent Color", "Description", |ui| { ui.label("Option"); });
+                    section_card(ui, "Window Behavior", "Description", |ui| { ui.label("Option"); });
+                });
+            });
+        });
+        let cards: Vec<Rect> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == Color32::from_rgba_unmultiplied(255, 255, 255, 14) => Some(rect.rect),
+            _ => None,
+        }).collect();
+        assert_eq!(cards.len(), 2);
+        assert!(cards[0].bottom() <= cards[1].top(), "settings cards overlap: {cards:?}");
+    }
 }
 
 fn render_audio_tab(

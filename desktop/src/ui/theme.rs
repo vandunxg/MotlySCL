@@ -193,7 +193,8 @@ fn try_insert_font(defs: &mut FontDefinitions, key: &str, paths: &[&str]) -> boo
 fn load_system_fonts(ctx: &egui::Context) {
     let mut defs = FontDefinitions::default();
 
-    let has_reg = try_insert_font(
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut has_reg = try_insert_font(
         &mut defs,
         "ui_regular",
         &[
@@ -205,6 +206,19 @@ fn load_system_fonts(ctx: &egui::Context) {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ],
     );
+    #[cfg(target_os = "linux")]
+    if !has_reg {
+        if let Ok(output) = std::process::Command::new("fc-match")
+            .args(["-f", "%{file}", "sans:lang=vi"])
+            .output()
+        {
+            if output.status.success() {
+                if let Ok(path) = std::str::from_utf8(&output.stdout) {
+                    has_reg = try_insert_font(&mut defs, "ui_regular", &[path]);
+                }
+            }
+        }
+    }
     let has_semi = try_insert_font(
         &mut defs,
         "ui_semibold",
@@ -290,6 +304,19 @@ pub fn format_duration_secs(secs: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an installed Vietnamese-capable system font"]
+    fn linux_font_renders_vietnamese_glyphs() {
+        let ctx = egui::Context::default();
+        load_system_fonts(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            ctx.fonts_mut(|fonts| {
+                assert!(fonts.has_glyphs(&egui::FontId::proportional(14.0), "Gió đầu Nhạc Việt ấ ộ đ"));
+            });
+        });
+    }
 
     #[test]
     fn lerp_color_converges_to_exact_target() {

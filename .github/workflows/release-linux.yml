@@ -1,0 +1,47 @@
+name: Release Linux Binary
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libdbus-1-dev libx11-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+      - name: Test installer
+        run: sh tests/install-linux.sh
+      - name: Build Linux release
+        working-directory: desktop
+        run: cargo build --release --locked
+      - name: Prepare release files
+        run: |
+          mkdir -p release-dist
+          cp desktop/target/release/motly-scl release-dist/motly-scl-linux-x86_64
+          cp LICENSE THIRD_PARTY_NOTICES.md release-dist/
+          cd release-dist
+          sha256sum motly-scl-linux-x86_64 > SHA256SUMS-linux.txt
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            release-dist/motly-scl-linux-x86_64 \
+            release-dist/SHA256SUMS-linux.txt \
+            release-dist/LICENSE \
+            release-dist/THIRD_PARTY_NOTICES.md \
+            --verify-tag \
+            --title "MotlySCL $GITHUB_REF_NAME" \
+            --generate-notes

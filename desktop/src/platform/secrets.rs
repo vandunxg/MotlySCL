@@ -5,10 +5,11 @@
 //! `dpapi:v1:<base64>`.
 
 pub const DPAPI_PREFIX: &str = "dpapi:v1:";
+pub const SECRET_SERVICE_PREFIX: &str = "secret-service:v1:";
 
-/// Returns `true` when `value` already carries a Windows DPAPI envelope prefix.
+/// Returns `true` for a persisted platform-protected secret.
 pub fn is_protected_secret(value: &str) -> bool {
-    value.starts_with(DPAPI_PREFIX)
+    value.starts_with(DPAPI_PREFIX) || value.starts_with(SECRET_SERVICE_PREFIX)
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -229,7 +230,45 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::{DPAPI_PREFIX, SECRET_SERVICE_PREFIX};
+    use ring::rand::{SecureRandom, SystemRandom};
+
+    fn entry(id: &str) -> Result<keyring::Entry, String> {
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Invalid Secret Service reference".into());
+        }
+        keyring::Entry::new("MotlySCL", id).map_err(|e| format!("Secret Service: {e}"))
+    }
+
+    pub fn protect_secret(plaintext: &str) -> Result<String, String> {
+        let mut random = [0u8; 16];
+        SystemRandom::new().fill(&mut random).map_err(|_| "Unable to generate secret identifier".to_string())?;
+        let id: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        entry(&id)?.set_password(plaintext).map_err(|e| format!("Secret Service: {e}"))?;
+        Ok(format!("{SECRET_SERVICE_PREFIX}{id}"))
+    }
+
+    pub fn unprotect_secret(stored: &str) -> Result<String, String> {
+        if let Some(id) = stored.strip_prefix(SECRET_SERVICE_PREFIX) {
+            entry(id)?.get_password().map_err(|e| format!("Secret Service: {e}"))
+        } else if stored.starts_with(DPAPI_PREFIX) {
+            Err("Windows DPAPI secret cannot be decrypted on Linux".into())
+        } else {
+            Ok(stored.to_string())
+        }
+    }
+
+    pub fn delete_secret(stored: &str) -> Result<(), String> {
+        if let Some(id) = stored.strip_prefix(SECRET_SERVICE_PREFIX) {
+            entry(id)?.delete_credential().map_err(|e| format!("Secret Service: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 mod imp {
     use super::is_protected_secret;
 
@@ -245,14 +284,19 @@ mod imp {
     }
 }
 
-/// Encrypts `plaintext` for local persistence (`dpapi:v1:<base64>` on Windows).
+/// Protects `plaintext` using the platform credential store.
 pub fn protect_secret(plaintext: &str) -> Result<String, String> {
     imp::protect_secret(plaintext)
 }
 
-/// Decrypts a persisted secret (`dpapi:v1:<base64>` on Windows) or returns legacy plaintext as-is.
+/// Retrieves a protected secret or returns legacy plaintext as-is.
 pub fn unprotect_secret(stored: &str) -> Result<String, String> {
     imp::unprotect_secret(stored)
+}
+
+#[cfg(target_os = "linux")]
+pub fn delete_secret(stored: &str) -> Result<(), String> {
+    imp::delete_secret(stored)
 }
 
 #[cfg(test)]

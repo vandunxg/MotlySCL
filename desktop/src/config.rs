@@ -115,6 +115,8 @@ fn default_frameless() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
+    #[serde(skip)]
+    pub secret_load_failed: bool,
     pub oauth_token: Option<String>,
     #[serde(default)]
     pub oauth_session_id: Option<String>,
@@ -154,6 +156,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            secret_load_failed: false,
             oauth_token: None,
             oauth_session_id: None,
             oauth_api_host: None,
@@ -289,6 +292,7 @@ fn unprotect_optional_secret<F>(
     raw: Option<String>,
     normalize: F,
     needs_migration: &mut bool,
+    secret_load_failed: &mut bool,
 ) -> Option<String>
 where
     F: FnOnce(&str) -> Option<String>,
@@ -300,6 +304,7 @@ where
     }
     if crate::platform::secrets::is_protected_secret(trimmed) {
         let Ok(plain) = crate::platform::secrets::unprotect_secret(trimmed) else {
+            *secret_load_failed = true;
             return None;
         };
         normalize(&plain)
@@ -332,6 +337,7 @@ impl AppConfig {
             cfg.oauth_token.take(),
             normalize_oauth_token,
             &mut needs_dpapi_migration,
+            &mut cfg.secret_load_failed,
         );
         cfg.oauth_session_id = unprotect_optional_secret(
             cfg.oauth_session_id.take(),
@@ -344,6 +350,7 @@ impl AppConfig {
                 }
             },
             &mut needs_dpapi_migration,
+            &mut cfg.secret_load_failed,
         );
         cfg.oauth_api_host = cfg
             .oauth_api_host
@@ -361,10 +368,11 @@ impl AppConfig {
         cfg
     }
 
-    /// Writes configuration atomically via `.tmp` + rename so crashes never corrupt state.
-    /// Sensitive credentials are protected via Windows DPAPI on a cloned payload so in-memory
-    /// tokens remain usable for the active session.
+    /// Writes configuration atomically, keeping credentials protected on supported platforms.
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
+        if self.secret_load_failed {
+            return Err("Saved credentials could not be unlocked; configuration was not overwritten".into());
+        }
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
                 fs::create_dir_all(parent)
@@ -372,22 +380,71 @@ impl AppConfig {
             }
         }
         let mut persisted = self.clone();
-        protect_optional_secret(&mut persisted.oauth_token)?;
-        protect_optional_secret(&mut persisted.oauth_session_id)?;
+        #[cfg(not(target_os = "linux"))]
+        {
+            protect_optional_secret(&mut persisted.oauth_token)?;
+            protect_optional_secret(&mut persisted.oauth_session_id)?;
+        }
+
+        #[cfg(target_os = "linux")]
+        let old: Option<Self> = fs::read_to_string(path).ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok());
+
+        #[cfg(target_os = "linux")]
+        {
+            for (value, previous) in [
+                (&mut persisted.oauth_token, old.as_ref().and_then(|c| c.oauth_token.as_deref())),
+                (&mut persisted.oauth_session_id, old.as_ref().and_then(|c| c.oauth_session_id.as_deref())),
+            ] {
+                if let Some(plain) = value.as_deref() {
+                    if let Some(reference) = previous.filter(|v| v.starts_with(crate::platform::secrets::SECRET_SERVICE_PREFIX)) {
+                        if crate::platform::secrets::unprotect_secret(reference).as_deref() == Ok(plain) {
+                            *value = Some(reference.to_owned());
+                            continue;
+                        }
+                    }
+                    protect_optional_secret(value)?;
+                }
+            }
+        }
 
         let json = serde_json::to_vec_pretty(&persisted)
             .map_err(|e| format!("Failed to serialize config: {e}"))?;
 
-        let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
-        fs::write(&tmp, json).map_err(|e| format!("Failed to write temp config: {e}"))?;
-        if let Err(err) = fs::rename(&tmp, path) {
-            let _ = fs::remove_file(path);
-            if let Err(retry_err) = fs::rename(&tmp, path) {
-                let _ = fs::remove_file(&tmp);
-                return Err(format!("Failed to commit config: {err}; {retry_err}"));
+        #[cfg(target_os = "linux")]
+        {
+            use std::io::Write;
+            let parent = path.parent().filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let mut tmp = tempfile::NamedTempFile::new_in(parent)
+                .map_err(|e| format!("Failed to create temp config: {e}"))?;
+            tmp.write_all(&json).map_err(|e| format!("Failed to write temp config: {e}"))?;
+            tmp.persist(path).map_err(|e| format!("Failed to commit config: {e}"))?;
+            if let Some(old) = old {
+                for previous in [old.oauth_token, old.oauth_session_id].into_iter().flatten() {
+                    if persisted.oauth_token.as_deref() != Some(previous.as_str())
+                        && persisted.oauth_session_id.as_deref() != Some(previous.as_str())
+                    {
+                        crate::platform::secrets::delete_secret(&previous)
+                            .map_err(|e| format!("Config saved, but an old credential could not be removed: {e}"))?;
+                    }
+                }
             }
+            return Ok(());
         }
-        Ok(())
+        #[cfg(not(target_os = "linux"))]
+        {
+            let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+            fs::write(&tmp, json).map_err(|e| format!("Failed to write temp config: {e}"))?;
+            if let Err(err) = fs::rename(&tmp, path) {
+                let _ = fs::remove_file(path);
+                if let Err(retry_err) = fs::rename(&tmp, path) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(format!("Failed to commit config: {err}; {retry_err}"));
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -435,6 +492,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "requires an isolated unlocked Secret Service")]
     fn config_roundtrip_save_and_load_atomic() {
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("motly_cfg_{}_{}", std::process::id(), seq));
@@ -468,6 +526,79 @@ mod tests {
         assert!(!loaded.close_to_tray);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn config_save_restricts_existing_temporary_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("motly_cfg_perm_{}_{}", std::process::id(), seq));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+        fs::write(&tmp, "").unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644)).unwrap();
+        AppConfig::default().save_to(&path).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an isolated unlocked Secret Service"]
+    fn linux_credentials_are_stored_in_secret_service() {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("motly_cfg_secret_{}_{}", std::process::id(), seq));
+        let path = dir.join("config.json");
+        let cfg = AppConfig {
+            oauth_token: Some("2-secret-service-test".into()),
+            ..AppConfig::default()
+        };
+        cfg.save_to(&path).unwrap();
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("2-secret-service-test"));
+        let stored: AppConfig = serde_json::from_str(&raw).unwrap();
+        let reference = stored.oauth_token.unwrap();
+        assert_eq!(AppConfig::load_from(&path).oauth_token.as_deref(), Some("2-secret-service-test"));
+        cfg.save_to(&path).unwrap();
+        let saved_again: AppConfig = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved_again.oauth_token.as_deref(), Some(reference.as_str()));
+        AppConfig::default().save_to(&path).unwrap();
+        assert!(crate::platform::secrets::unprotect_secret(&reference).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unreadable_secret_does_not_overwrite_existing_config() {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("motly_cfg_locked_{}_{}", std::process::id(), seq));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let original = r#"{"oauth_token":"secret-service:v1:invalid","volume":0.7}"#;
+        fs::write(&path, original).unwrap();
+        let config = AppConfig::load_from(&path);
+        assert!(config.secret_load_failed);
+        assert!(config.save_to(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires an unavailable session D-Bus"]
+    fn unavailable_secret_service_preserves_previous_config() {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("motly_cfg_no_bus_{}_{}", std::process::id(), seq));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let old = r#"{"volume":0.7}"#;
+        fs::write(&path, old).unwrap();
+        let config = AppConfig { oauth_token: Some("2-test".into()), ..AppConfig::default() };
+        assert!(config.save_to(&path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -513,6 +644,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "requires an isolated unlocked Secret Service")]
     fn config_persists_language_and_oauth_api_host_atomically() {
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("motly_cfg_i18n_{}_{}", std::process::id(), seq));

@@ -160,6 +160,8 @@ pub fn build_demo(ctx: &egui::Context, artwork: &mut ArtworkCache) -> Option<Dem
         "nowplaying" => (NavTab::Likes, SettingsTab::Audio, true),
         "equalizer" => (NavTab::Settings, SettingsTab::Equalizer, false),
         "settings" => (NavTab::Settings, SettingsTab::Audio, false),
+        "appearance" => (NavTab::Settings, SettingsTab::Appearance, false),
+        "account" => (NavTab::Settings, SettingsTab::Account, false),
         "profile" => (NavTab::Search, SettingsTab::Audio, false),
         _ => (NavTab::Likes, SettingsTab::Audio, false),
     };

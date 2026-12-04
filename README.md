@@ -4,7 +4,7 @@
 
 # MotlySCL
 
-**Ultra-lightweight pure Native Rust SoundCloud desktop client for Windows.**
+**Ultra-lightweight native Rust SoundCloud desktop client for Windows and Linux.**
 
 [English](README.md) · [Tiếng Việt](README.vi.md) · [Security Policy](SECURITY.md) · [Roadmap](#roadmap-to-v20) · [Website](https://motlysuana.org) · [Download Release](https://github.com/motly-suana/MotlySCL/releases/latest) · [Auth API Source](https://github.com/motly-suana/motly-auth-api)
 
@@ -64,7 +64,7 @@
 
 ## Overview
 
-MotlySCL is a standalone desktop SoundCloud player written entirely in native Rust using `winit`, `glutin`, `egui_glow`/`egui` (OpenGL), `rodio`/`symphonia`, and `rustls`. It contains no Electron runtime, no Chromium, no WebView2 process, and no `eframe` poll loop — delivering ultra-low memory overhead, zero UI redraw spin while minimized to the system tray, and direct high-bitrate streaming from SoundCloud. *(Currently shipped for Windows x64, with Linux & macOS targeted on the [Roadmap](#roadmap-to-v20).)*
+MotlySCL is a standalone desktop SoundCloud player written entirely in native Rust using `winit`, `glutin`, `egui_glow`/`egui` (OpenGL), `rodio`/`symphonia`, and `rustls`. It contains no Electron runtime, no Chromium, no WebView2 process, and no `eframe` poll loop — delivering low memory overhead and direct high-bitrate streaming from SoundCloud. *(Windows x64 releases are available; Linux can be built from source, and packaged Linux releases and macOS remain on the [roadmap](#roadmap-to-v20).)*
 
 - **Browser-Guided Authentication & Open-Source Auth API:** Supports **1-click Browser OAuth Allow sign-in** via Motly's open-source OAuth 2.1 + PKCE gateway ([`motlysuana.org`](https://motlysuana.org) · [Go source](https://github.com/motly-suana/motly-auth-api)), automatic **Firefox / Zen / LibreWolf cookie import**, smart Cookie/cURL/JSON token paste, or direct `oauth_token` entry talking straight to `api-v2.soundcloud.com` over TLS (`rustls`). Zero telemetry, zero analytics, and zero password collection.
 - **Audio Quality & Partial Go+ Support (No Widevine/PlayReady CDM):** Plays all standard SoundCloud streams (MP3, pure-Rust Ogg Opus, AAC, **AES-128-CBC `encrypted-hls`**) plus **non-DRM Go+ HQ (`256kbps` / `160kbps AAC`)** streams when your signed-in account has Go+ and SoundCloud provides non-CENC transcodings. Major-label Go+ tracks encrypted with **Widevine / PlayReady CENC DRM** cannot be decrypted by a pure native Rust client (no Chromium/WebView2 CDM), so MotlySCL cleanly plays SoundCloud's **official 30-second preview** with a clear amber **`PREVIEW 30S`** badge instead of failing.
@@ -107,6 +107,48 @@ One unified view of MotlySCL's Liquid Glass workspace — **Liked Tracks & Playl
 ---
 
 ## Quick Start
+
+### Linux (x86_64)
+
+Install the v1.8.0 Linux release to `~/.local/bin/motly-scl`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vandunxg/MotlySCL/v1.8.0/install.sh | sh
+~/.local/bin/motly-scl
+```
+
+The installer checks the release's SHA-256 before replacing an existing
+`~/.local/bin/motly-scl`. It requires `curl`, `sha256sum`, `awk` and standard
+core utilities; it does not use `sudo`. The release is built on Ubuntu 22.04
+and requires x86_64 Linux with glibc 2.35 or newer, plus ALSA, D-Bus, X11 or
+Wayland and OpenGL runtime libraries. On Debian/Ubuntu:
+
+```sh
+sudo apt install libasound2 libdbus-1-3 libx11-6 libxkbcommon0 libwayland-client0 libegl1 libgl1 fontconfig
+```
+
+To build from source instead:
+
+Install Rust and the development packages for ALSA, D-Bus, X11, Wayland,
+and OpenGL. On Debian/Ubuntu, for example:
+
+```sh
+sudo apt install build-essential pkg-config libasound2-dev libdbus-1-dev libx11-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev
+cd desktop
+cargo build --release --locked
+./target/release/motly-scl
+```
+
+The native window supports X11 and Wayland. MPRIS media controls require a
+session D-Bus; the tray requires a working StatusNotifier host (some desktops
+need an extension). Tray hiding is available on X11 only: winit cannot hide
+Wayland windows. Without a usable tray, closing the window exits the app
+instead of hiding it. Credentials are stored in the desktop Secret Service;
+an unlocked keyring is required to save or restore a login. Existing plaintext
+credentials are migrated on the next successful save. Linux config files are
+created with owner-only permissions.
+
+### Windows
 
 1. Download `motly-scl.exe` from the [Latest Release](https://github.com/motly-suana/MotlySCL/releases/latest) (single portable Windows x64 MSVC executable, no installer required — verify with `SHA256SUMS.txt` or inspect the [VirusTotal Report](https://www.virustotal.com/gui/file/9489b3900db418d0ab7fed99daea2def17c4676ba38845fea083bdc41bb9b7dc)).
 2. Run `motly-scl.exe`. You can search and play public tracks immediately, or sign in to sync your Liked Tracks, Playlists, and non-DRM stream quality supported by your SoundCloud account (**partial Go+**: non-DRM Go+ HQ 256kbps streams play in full; Widevine/PlayReady CENC DRM tracks play their 30s official preview with a `PREVIEW 30S` badge).

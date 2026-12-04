@@ -87,6 +87,7 @@ pub struct MotlyApp {
     token_input: String,
     auth_busy: bool,
     auth_error: Option<String>,
+    config_error: Option<String>,
     oauth_waiting_url: Option<String>,
     oauth_waiting_host: Option<String>,
     oauth_cancel: Arc<AtomicBool>,
@@ -155,6 +156,21 @@ pub struct MotlyApp {
     explicit_quit: bool,
 }
 
+fn supports_tray_hiding(handle: RawWindowHandle) -> bool {
+    !matches!(handle, RawWindowHandle::Wayland(_))
+}
+
+#[cfg(test)]
+mod platform_tests {
+    use super::*;
+
+    #[test]
+    fn wayland_window_cannot_be_hidden_to_tray() {
+        let handle = raw_window_handle::WaylandWindowHandle::new(std::ptr::NonNull::dangling());
+        assert!(!supports_tray_hiding(RawWindowHandle::Wayland(handle)));
+    }
+}
+
 impl MotlyApp {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -218,7 +234,11 @@ impl MotlyApp {
         // Share SoundCloudClient's single reqwest::Client (avoids duplicate TLS cert stores in RAM).
         let artwork = ArtworkCache::new(rt.clone(), client.http_client(), window_hidden.clone());
         let media = MediaController::start(hwnd_ptr, media_tx, window_hidden.clone(), wake_ui.clone());
-        let tray = TrayController::init(hwnd_isize, tray_tx, window_hidden.clone(), wake_tray);
+        let tray = if window.window_handle().ok().is_some_and(|h| supports_tray_hiding(h.as_raw())) {
+            TrayController::init(hwnd_isize, tray_tx, window_hidden.clone(), wake_tray)
+        } else {
+            None
+        };
         if let Some(ref t) = tray {
             t.set_language(config.language);
         }
@@ -282,6 +302,7 @@ impl MotlyApp {
             token_input: String::new(),
             auth_busy: false,
             auth_error: None,
+            config_error: None,
             oauth_waiting_url: None,
             oauth_waiting_host: None,
             oauth_cancel: Arc::new(AtomicBool::new(false)),
@@ -341,6 +362,11 @@ impl MotlyApp {
             explicit_quit: false,
         };
 
+        if app.config.secret_load_failed {
+            let message = "Saved credentials could not be unlocked. Unlock your system keyring and restart the app.";
+            app.auth_error = Some(message.into());
+            app.show_toast(egui_ctx, ToastKind::Error, message);
+        }
         if has_saved_token {
             app.trigger_verify_auth();
         }
@@ -410,8 +436,17 @@ impl MotlyApp {
         });
     }
 
-    fn save_config(&self) {
-        let _ = self.config.save_to(&self.cfg_path);
+    fn save_config(&mut self) -> bool {
+        if let Err(err) = self.config.save_to(&self.cfg_path) {
+            self.auth_error = Some(err.clone());
+            self.config_error = Some(err.clone());
+            let ctx = self.egui_ctx.clone();
+            self.show_toast(&ctx, ToastKind::Error, err);
+            false
+        } else {
+            self.config_error = None;
+            true
+        }
     }
 
     fn current_track(&self) -> Option<&Track> {
@@ -489,7 +524,9 @@ impl MotlyApp {
         let s = tr(self.config.language);
         if let Some(tok) = import_firefox_oauth_token() {
             self.sign_in_with_token(&tok);
-            self.show_toast(ctx, ToastKind::Info, s.toast_cookie_imported);
+            if self.config_error.is_none() {
+                self.show_toast(ctx, ToastKind::Info, s.toast_cookie_imported);
+            }
         } else {
             self.show_toast(ctx, ToastKind::Info, s.toast_cookie_not_found);
         }
@@ -505,6 +542,7 @@ impl MotlyApp {
         self.oauth_waiting_url = None;
         self.oauth_waiting_host = None;
         self.config.oauth_token = Some(token.clone());
+        self.config.secret_load_failed = false;
         self.config.oauth_session_id = None;
         self.config.oauth_api_host = None;
         self.has_session_auth = false;
@@ -530,14 +568,17 @@ impl MotlyApp {
         let prev_sid = self.config.oauth_session_id.take();
         let prev_host = self.config.oauth_api_host.take();
         self.config.oauth_token = None;
+        self.config.secret_load_failed = false;
         self.has_session_auth = false;
-        self.save_config();
+        let saved = self.save_config();
         self.likes_tracks.clear();
         self.likes_next_href = None;
         self.playlists.clear();
         self.selected_playlist_id = None;
         self.pending_play_playlist_id = None;
-        self.auth_error = None;
+        if saved {
+            self.auth_error = None;
+        }
         let client = self.client.clone();
         self.rt.block_on(async {
             client.set_oauth_token(None).await;
@@ -551,7 +592,9 @@ impl MotlyApp {
             });
         }
         let msg = tr(self.config.language).toast_signed_out;
-        self.show_toast(ctx, ToastKind::Info, msg);
+        if saved {
+            self.show_toast(ctx, ToastKind::Info, msg);
+        }
     }
 
     fn trigger_search(&mut self, query: String, append: bool) {
@@ -1046,7 +1089,7 @@ impl MotlyApp {
             match ev {
                 AppEvent::AuthVerified { user, client_id } => {
                     self.auth_busy = false;
-                    self.auth_error = None;
+                    self.auth_error = self.config_error.clone();
                     if let Some(cid) = client_id {
                         if self.config.client_id.as_deref() != Some(cid.as_str()) {
                             self.config.client_id = Some(cid);
@@ -1055,7 +1098,11 @@ impl MotlyApp {
                     }
                     let welcome = signed_in_toast(self.config.language, &user.username);
                     self.user = Some(user);
-                    self.show_toast(ctx, ToastKind::Success, welcome);
+                    if let Some(err) = self.config_error.clone() {
+                        self.show_toast(ctx, ToastKind::Error, err);
+                    } else {
+                        self.show_toast(ctx, ToastKind::Success, welcome);
+                    }
                     self.trigger_likes(false);
                     self.trigger_playlists();
                 }
@@ -1089,9 +1136,10 @@ impl MotlyApp {
                         self.auth_error = None;
                         self.has_session_auth = true;
                         self.config.oauth_token = None;
+                        self.config.secret_load_failed = false;
                         self.config.oauth_session_id = Some(session_id.clone());
                         self.config.oauth_api_host = Some(api_host.clone());
-                        self.save_config();
+                        let saved = self.save_config();
                         let client = self.client.clone();
                         let host_owned = api_host.clone();
                         self.rt.block_on(async {
@@ -1105,7 +1153,9 @@ impl MotlyApp {
                             api_host == MOTLY_AUTH_API_HOST,
                         );
                         self.user = Some(user);
-                        self.show_toast(ctx, ToastKind::Success, welcome);
+                        if saved {
+                            self.show_toast(ctx, ToastKind::Success, welcome);
+                        }
                         self.trigger_likes(false);
                         self.trigger_playlists();
                     }
@@ -1353,7 +1403,7 @@ impl MotlyApp {
         while let Ok(action) = self.tray_rx.try_recv() {
             match action {
                 TrayAction::HideRequested => {
-                    if self.tray.is_some() {
+                    if self.tray.as_ref().is_some_and(|tray| tray.available()) {
                         self.hide_requested = true;
                     }
                 }
@@ -1498,7 +1548,7 @@ impl NativeApp for MotlyApp {
     }
 
     fn should_close_to_tray(&self) -> bool {
-        self.config.close_to_tray && self.tray.is_some()
+        self.config.close_to_tray && self.tray.as_ref().is_some_and(|tray| tray.available())
     }
 
     fn explicit_quit_requested(&self) -> bool {
@@ -2089,10 +2139,10 @@ impl NativeApp for MotlyApp {
         // ── 6. Ultra-Low-CPU Frame Pacing ────────────────────────────────────
         // Never uses ControlFlow::Poll; idles at 0.0% CPU when paused or in System Tray.
         if self.is_buffering || crossfading || accent_shifting || sheet_animating {
-            ctx.request_repaint_after(Duration::from_millis(33));
+            ctx.request_repaint_after(Duration::from_millis(16));
         } else if snap.is_playing {
             if self.config.backdrop_style == BackdropStyle::Kawarp {
-                ctx.request_repaint_after(Duration::from_millis(66));
+                ctx.request_repaint_after(Duration::from_millis(16));
             } else {
                 ctx.request_repaint_after(Duration::from_millis(250));
             }

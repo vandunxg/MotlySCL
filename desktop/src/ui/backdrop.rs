@@ -10,7 +10,7 @@ use crate::artwork::ArtworkPalette;
 
 const TEX_W: usize = 64;
 const TEX_H: usize = 48;
-const UPLOAD_INTERVAL_SECS: f64 = 0.058; // ~17 fps smooth drift at <0.05% CPU
+const UPLOAD_INTERVAL_SECS: f64 = 0.016;
 const CROSSFADE_SECS: f32 = 0.85;
 
 #[derive(Clone, Copy)]
@@ -96,7 +96,7 @@ impl DynamicBackdrop {
     }
 
     /// Updates palette crossfade & animates the `64×48` living backdrop texture when needed.
-    /// Returns `true` if a palette transition is still in progress (caller can maintain 30 fps).
+    /// Returns `true` if a palette transition is still in progress.
     #[allow(clippy::too_many_arguments)]
     pub fn paint(
         &mut self,
@@ -147,7 +147,7 @@ impl DynamicBackdrop {
         }
 
         let due_anim = animated && (now - self.last_upload_time >= UPLOAD_INTERVAL_SECS);
-        if self.tex.is_none() || (self.needs_upload && (now - self.last_upload_time >= 0.030)) || due_anim
+        if self.tex.is_none() || (self.needs_upload && (now - self.last_upload_time >= UPLOAD_INTERVAL_SECS)) || due_anim
         {
             let t = if animated { motion_time as f32 } else { 0.0 };
             self.rasterize(t, brightness, boost);
@@ -242,6 +242,17 @@ fn blob_weight(dx: f32, dy: f32, radius: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animated_backdrop_updates_at_display_frame_interval() {
+        let ctx = Context::default();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        let mut backdrop = DynamicBackdrop::new();
+        backdrop.paint(&ctx, &painter, rect, ArtworkPalette::idle(), 0.0, 0.0, 0.0, true, 1.0, 0.0);
+        backdrop.paint(&ctx, &painter, rect, ArtworkPalette::idle(), 0.017, 0.017, 0.017, true, 1.0, 0.0);
+        assert_eq!(backdrop.last_upload_time, 0.017);
+    }
 
     #[test]
     fn dynamic_backdrop_rasterizes_without_nan_or_panic() {

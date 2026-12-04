@@ -18,8 +18,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install MinGW-w64 & ALSA headers
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 pkg-config libasound2-dev
+      - name: Install MinGW-w64 and Linux development headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64 pkg-config libasound2-dev libdbus-1-dev libx11-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev
 
       - name: Install Rust stable with Windows GNU target
         uses: dtolnay/rust-toolchain@stable
@@ -34,6 +34,9 @@ jobs:
 
       - name: Run unit tests
         run: cargo test --locked
+
+      - name: Test Linux installer
+        run: sh ../tests/install-linux.sh
 
       - name: Run Clippy for Windows target
         run: cargo clippy --locked --target x86_64-pc-windows-gnu --all-targets -- -D warnings

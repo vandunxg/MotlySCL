@@ -69,6 +69,10 @@ pub type AppFactory = Box<
     ) -> Box<dyn NativeApp>,
 >;
 
+fn set_root_viewport(input: &mut egui::RawInput, info: &ViewportInfo) {
+    input.viewports.insert(ViewportId::ROOT, info.clone());
+}
+
 // Drop order matters: GL context & surface MUST be destroyed BEFORE the native Window!
 struct GlState {
     gl_context: Option<PossiblyCurrentContext>,
@@ -286,7 +290,8 @@ impl MotlyRunner {
 
         let win = &st.gl_state.window;
         egui_winit::update_viewport_info(&mut st.viewport_info, &st.egui_ctx, win, false);
-        let raw_input = st.egui_winit.take_egui_input(win);
+        let mut raw_input = st.egui_winit.take_egui_input(win);
+        set_root_viewport(&mut raw_input, &st.viewport_info);
 
         let full_output = st.egui_ctx.run(raw_input, |ctx| {
             st.app.update(ctx, win);
@@ -707,4 +712,22 @@ pub fn run_native_app(
         return Err(err);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewport_input_keeps_window_state_on_each_frame() {
+        let info = ViewportInfo {
+            maximized: Some(true),
+            native_pixels_per_point: Some(1.5),
+            ..Default::default()
+        };
+        let mut input = egui::RawInput::default();
+        set_root_viewport(&mut input, &info);
+        assert_eq!(input.viewports[&ViewportId::ROOT].maximized, Some(true));
+        assert_eq!(input.viewports[&ViewportId::ROOT].native_pixels_per_point, Some(1.5));
+    }
 }

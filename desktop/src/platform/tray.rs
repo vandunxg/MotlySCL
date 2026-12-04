@@ -49,6 +49,7 @@ mod win {
     }
 
     impl TrayController {
+        pub fn available(&self) -> bool { true }
         pub fn init(
             hwnd: Option<isize>,
             action_tx: Sender<TrayAction>,
@@ -279,7 +280,7 @@ mod win {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 mod stub {
     use super::*;
 
@@ -289,16 +290,14 @@ mod stub {
     }
 
     impl TrayController {
+        pub fn available(&self) -> bool { false }
         pub fn init(
             _hwnd: Option<isize>,
             _action_tx: Sender<TrayAction>,
-            hidden: Arc<AtomicBool>,
+            _hidden: Arc<AtomicBool>,
             _repaint: Arc<dyn Fn() + Send + Sync>,
         ) -> Option<Self> {
-            Some(Self {
-                hidden,
-                quit_flag: Arc::new(AtomicBool::new(false)),
-            })
+            None
         }
 
         pub fn attach_headless_tx(&self, _tx: Sender<BgAction>) {}
@@ -319,7 +318,43 @@ mod stub {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub use stub::TrayController;
 #[cfg(target_os = "windows")]
 pub use win::TrayController;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::TrayController;
+
+#[cfg(all(test, not(target_os = "windows")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg_attr(target_os = "linux", ignore = "requires an isolated D-Bus session without a tray host")]
+    fn unsupported_tray_does_not_claim_to_be_available() {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let tray = TrayController::init(
+            None,
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(|| {}),
+        );
+        assert!(tray.is_none(), "a missing tray cannot restore a hidden window");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a running StatusNotifier host"]
+    fn linux_tray_registers_with_desktop() {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let tray = TrayController::init(
+            None,
+            tx,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(|| {}),
+        );
+        assert!(tray.is_some(), "tray should register with a running host");
+    }
+}

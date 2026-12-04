@@ -1,6 +1,6 @@
 [package]
 name = "motly-scl"
-version = "1.7.1"
+version = "1.8.0"
 edition = "2021"
 license = "GPL-3.0"
 repository = "https://github.com/motly-suana/MotlySCL"
@@ -43,6 +43,11 @@ egui-winit = { version = "0.33", default-features = false, features = ["x11", "w
 glutin = { version = "0.32", default-features = false, features = ["glx", "x11", "wayland", "egl"] }
 glutin-winit = { version = "0.5", default-features = false, features = ["glx", "x11", "wayland", "egl"] }
 winit = { version = "0.30", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "rwh_06"] }
+souvlaki = "0.8"
+ksni = { version = "0.3.8", default-features = false, features = ["blocking", "async-io"] }
+tempfile = "3"
+keyring = { version = "3.6.3", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
+ring = "0.17"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 glutin = { version = "0.32", default-features = false, features = ["wgl"] }

@@ -4,7 +4,7 @@
 
 # MotlySCL
 
-**Trình nghe nhạc SoundCloud thuần Native Rust siêu nhẹ cho Windows.**
+**Trình nghe nhạc SoundCloud thuần Native Rust siêu nhẹ cho Windows và Linux.**
 
 [English](README.md) · [Tiếng Việt](README.vi.md) · [Chính sách Bảo mật (`SECURITY.md`)](SECURITY.md) · [Lộ trình v2.0](#l%E1%BB%99-tr%C3%ACnh-ph%C3%A1t-tri%E1%BB%83n-t%E1%BB%9Bi-v20) · [Trang chủ](https://motlysuana.org) · [Tải bản phát hành mới nhất](https://github.com/motly-suana/MotlySCL/releases/latest) · [Mã nguồn Auth API](https://github.com/motly-suana/motly-auth-api)
 
@@ -64,7 +64,7 @@
 
 ## Tổng quan
 
-MotlySCL là ứng dụng nghe nhạc SoundCloud độc lập viết hoàn toàn bằng Native Rust (`winit` + `glutin` + `egui_glow`/`egui` OpenGL, `rodio`/`symphonia` và `rustls`). Ứng dụng loại bỏ hoàn toàn Electron, Chromium, WebView2 cũng như vòng lặp poll của `eframe` — giữ mức tiêu thụ RAM thấp, triệt tiêu quay vòng CPU khi ẩn xuống khay hệ thống và phát trực tiếp luồng nhạc chất lượng cao từ SoundCloud. *(Hiện phát hành cho Windows x64; bản Linux & macOS nằm trong [Lộ trình v1.8](#l%E1%BB%99-tr%C3%ACnh-ph%C3%A1t-tri%E1%BB%83n-t%E1%BB%9Bi-v20).)*
+MotlySCL là ứng dụng nghe nhạc SoundCloud độc lập viết hoàn toàn bằng Native Rust (`winit` + `glutin` + `egui_glow`/`egui` OpenGL, `rodio`/`symphonia` và `rustls`), không dùng Electron, Chromium hay WebView2. *(Bản Windows x64 đã phát hành; Linux có thể tự build từ mã nguồn, còn gói cài Linux và macOS nằm trong lộ trình.)*
 
 - **Đăng nhập phân theo trình duyệt & Motly Auth API mã nguồn mở:** Hỗ trợ **Đăng nhập 1-click qua trình duyệt (Browser Allow)** qua máy chủ OAuth 2.1 + PKCE mã nguồn mở ([`motlysuana.org`](https://motlysuana.org) · [mã nguồn Go](https://github.com/motly-suana/motly-auth-api)), **tự động nhập cookie Firefox / Zen / LibreWolf**, dán thông minh từ Cookie header / cURL / JSON, hoặc nhập trực tiếp `oauth_token` kết nối thẳng tới `api-v2.soundcloud.com` qua TLS (`rustls`). Không telemetry, không thu thập mật khẩu.
 - **Chất lượng âm thanh & Hỗ trợ một phần Go+ (Không có Widevine/PlayReady CDM):** Phát đầy đủ nhạc SoundCloud thường (MP3, Ogg Opus thuần Rust, AAC, **AES-128-CBC `encrypted-hls`**) cùng các luồng **Go+ HQ không khóa DRM (`256kbps` / `160kbps AAC`)** khi tài khoản của bạn có Go+ và SoundCloud cấp luồng không CENC. Các bài Go+ của hãng đĩa lớn bị mã hóa **Widevine / PlayReady CENC DRM** không thể giải mã bằng app Rust thuần (do không nhúng nhân Chromium/WebView2 CDM), nên MotlySCL sẽ tự phát **bản nghe thử 30s chính chủ** kèm nhãn vàng **`PREVIEW 30S`** rõ ràng thay vì báo lỗi trắng.
@@ -107,6 +107,47 @@ Tổng hợp 4 khu vực chính trong cùng không gian **Liquid Glass** — **T
 ---
 
 ## Hướng dẫn sử dụng nhanh
+
+### Linux (x86_64)
+
+Cài bản Linux v1.8.0 vào `~/.local/bin/motly-scl`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vandunxg/MotlySCL/v1.8.0/install.sh | sh
+~/.local/bin/motly-scl
+```
+
+Script kiểm tra SHA-256 của release trước khi thay thế tệp
+`~/.local/bin/motly-scl` cũ. Cần `curl`, `sha256sum`, `awk` và các công cụ hệ
+thống thông thường; script không dùng `sudo`. Binary được build trên Ubuntu
+22.04, yêu cầu Linux x86_64, glibc 2.35 trở lên và thư viện chạy ALSA, D-Bus,
+X11 hoặc Wayland và OpenGL. Trên Debian/Ubuntu:
+
+```sh
+sudo apt install libasound2 libdbus-1-3 libx11-6 libxkbcommon0 libwayland-client0 libegl1 libgl1 fontconfig
+```
+
+Để tự build từ mã nguồn:
+
+Cài Rust và các gói phát triển ALSA, D-Bus, X11, Wayland và OpenGL. Ví dụ
+trên Debian/Ubuntu:
+
+```sh
+sudo apt install build-essential pkg-config libasound2-dev libdbus-1-dev libx11-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev
+cd desktop
+cargo build --release --locked
+./target/release/motly-scl
+```
+
+Cửa sổ native hỗ trợ X11 và Wayland. Điều khiển media MPRIS cần D-Bus phiên;
+tray cần một StatusNotifier host (một số desktop cần extension). Nếu không có
+tray, đóng cửa sổ sẽ thoát ứng dụng thay vì ẩn cửa sổ. Ẩn vào tray hiện chỉ
+hỗ trợ X11 vì winit không thể ẩn cửa sổ Wayland. Thông tin đăng nhập
+được lưu trong Secret Service; cần mở khóa keyring để lưu hoặc khôi phục phiên.
+Thông tin dạng văn bản cũ được chuyển khi lưu thành công; tệp cấu hình Linux
+chỉ cấp quyền cho chủ sở hữu.
+
+### Windows
 
 1. Tải tệp `motly-scl.exe` tại trang [Releases](https://github.com/motly-suana/MotlySCL/releases/latest) (một tệp chạy Windows x64 MSVC duy nhất, không cần cài đặt — kiểm tra chéo với `SHA256SUMS.txt` hoặc xem [Kết quả quét VirusTotal](https://www.virustotal.com/gui/file/9489b3900db418d0ab7fed99daea2def17c4676ba38845fea083bdc41bb9b7dc)).
 2. Mở `motly-scl.exe`. Bạn có thể tìm kiếm và nghe ngay các bài hát công khai, hoặc đăng nhập để đồng bộ Liked Tracks, Playlists và nghe các luồng không DRM theo quyền tài khoản SoundCloud của bạn (**hỗ trợ một phần Go+**: bài Go+ không khóa CENC phát full 256kbps; bài khóa Widevine/PlayReady CENC phát thử 30s chính chủ kèm nhãn `PREVIEW 30S`).
